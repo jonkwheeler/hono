@@ -771,6 +771,7 @@ export const build = (context: Context, node: NodeObject, children?: Child[]): v
     if (e === cancelBuild) {
       if (foundErrorHandler) {
         if (cancelBuildTarget === node || !context[5]!.some(([, , n]) => n === cancelBuildTarget)) {
+          cancelBuildTarget = undefined
           return
         }
         // an enclosing boundary on this build stack took the error (e.g. this
