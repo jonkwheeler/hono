@@ -470,6 +470,8 @@ const findChildNodeIndex = (
 }
 
 const cancelBuild: symbol = Symbol()
+// the error boundary node whose fallback the pending `cancelBuild` carries
+let cancelBuildTarget: NodeObject | undefined
 const applyNodeObject = (node: NodeObject, container: Container, isNew: boolean): void => {
   const next: Node[] = []
   const remove: Node[] = []
@@ -768,10 +770,14 @@ export const build = (context: Context, node: NodeObject, children?: Child[]): v
     node.f = true
     if (e === cancelBuild) {
       if (foundErrorHandler) {
-        return
-      } else {
-        throw e
+        if (cancelBuildTarget === node || !context[5]!.some(([, , n]) => n === cancelBuildTarget)) {
+          return
+        }
+        // an enclosing boundary on this build stack took the error (e.g. this
+        // Suspense's fallback threw), so this boundary is discarded: drop its retry
+        fallbackUpdateFnArrayMap.delete(node)
       }
+      throw e
     }
 
     const [errorHandlerContext, errorHandler, errorHandlerNode] =
@@ -799,7 +805,14 @@ export const build = (context: Context, node: NodeObject, children?: Child[]): v
           // low priority render
           context[1] = true
         } else {
-          build(context, errorHandlerNode, [fallback])
+          const handlers = context[5]!
+          const at = handlers.findIndex(([, , n]) => n === errorHandlerNode)
+          const inner = at === -1 ? [] : handlers.splice(at)
+          try {
+            build(context, errorHandlerNode, [fallback])
+          } finally {
+            handlers.push(...inner)
+          }
           if (
             (errorHandler.length === 1 || context !== errorHandlerContext) &&
             errorHandlerNode.c &&
@@ -810,6 +823,7 @@ export const build = (context: Context, node: NodeObject, children?: Child[]): v
             return
           }
         }
+        cancelBuildTarget = errorHandlerNode as NodeObject
         throw cancelBuild
       }
     }

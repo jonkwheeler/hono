@@ -474,5 +474,121 @@ function runner(
         )
       })
     })
+    describe('Suspense fallback inside an ErrorBoundary', () => {
+      let dom: JSDOM
+      let root: HTMLElement
+      beforeEach(() => {
+        dom = new JSDOM('<html><body><div id="root"></div></body></html>', {
+          runScripts: 'dangerously',
+        })
+        global.document = dom.window.document
+        global.HTMLElement = dom.window.HTMLElement
+        global.Text = dom.window.Text
+        root = document.getElementById('root') as HTMLElement
+      })
+      const tick = () => new Promise((r) => setTimeout(r, 10))
+      const Throws = (): never => {
+        throw new Error('fallback failed')
+      }
+
+      it('catches a fallback that throws on the first render', async () => {
+        let resolve!: (v: string) => void
+        const promise = new Promise<string>((r) => (resolve = r))
+        const Content = () => <p>{use(promise)}</p>
+        render(
+          <main>
+            <h1>title</h1>
+            <ErrorBoundary fallbackRender={(e) => <p>caught {(e as Error).message}</p>}>
+              <Suspense fallback={<Throws />}>
+                <Content />
+              </Suspense>
+            </ErrorBoundary>
+          </main>,
+          root
+        )
+        expect(root.innerHTML).toBe('<main><h1>title</h1><p>caught fallback failed</p></main>')
+        resolve('ready')
+        await tick()
+        expect(root.innerHTML).toBe('<main><h1>title</h1><p>caught fallback failed</p></main>')
+      })
+
+      it('catches a fallback that throws on an update', async () => {
+        const promise = new Promise<string>(() => {})
+        let setSuspend!: (v: boolean) => void
+        const Content = ({ suspend }: { suspend: boolean }) => (
+          <p>{suspend ? use(promise) : 'ready'}</p>
+        )
+        const App = () => {
+          const [suspend, set] = useState(false)
+          setSuspend = set
+          return (
+            <ErrorBoundary fallbackRender={(e) => <p>caught {(e as Error).message}</p>}>
+              <Suspense fallback={<Throws />}>
+                <Content suspend={suspend} />
+              </Suspense>
+            </ErrorBoundary>
+          )
+        }
+        render(<App />, root)
+        expect(root.innerHTML).toBe('<p>ready</p>')
+        setSuspend(true)
+        await tick()
+        expect(root.innerHTML).toBe('<p>caught fallback failed</p>')
+      })
+
+      describe('a fallback that suspends on an update', () => {
+        const setup = (outer: boolean) => {
+          let resolve!: (v: string) => void
+          const fallbackData = new Promise<string>((r) => (resolve = r))
+          const never = new Promise<string>(() => {})
+          const counter = { calls: 0 }
+          const Loading = () => {
+            counter.calls++
+            return <i>slow {use(fallbackData)}</i>
+          }
+          let setSuspend!: (v: boolean) => void
+          const Content = ({ suspend }: { suspend: boolean }) => (
+            <p>{suspend ? use(never) : 'ready'}</p>
+          )
+          const App = () => {
+            const [suspend, set] = useState(false)
+            setSuspend = set
+            const boundary = (
+              <ErrorBoundary fallbackRender={(e) => <p>caught {(e as Error).message}</p>}>
+                <Suspense fallback={<Loading />}>
+                  <Content suspend={suspend} />
+                </Suspense>
+              </ErrorBoundary>
+            )
+            return outer ? <Suspense fallback={<b>outer</b>}>{boundary}</Suspense> : boundary
+          }
+          render(<App />, root)
+          return { counter, resolve, suspend: () => setSuspend(true) }
+        }
+
+        it('goes to the next Suspense out', async () => {
+          const { counter, resolve, suspend } = setup(true)
+          expect(root.innerHTML).toBe('<p>ready</p>')
+          suspend()
+          await tick()
+          expect(root.innerHTML).toBe('<b>outer</b>')
+          resolve('done')
+          await tick()
+          expect(root.innerHTML).toBe('<i>slow done</i>')
+          expect(counter.calls).toBe(2)
+        })
+
+        it('keeps the old content when there is no Suspense out', async () => {
+          const { counter, resolve, suspend } = setup(false)
+          suspend()
+          await tick()
+          expect(root.innerHTML).toBe('<p>ready</p>')
+          resolve('done')
+          await tick()
+          expect(root.innerHTML).toBe('<p>ready</p>')
+          expect(counter.calls).toBe(1)
+        })
+      })
+    })
   })
 }
