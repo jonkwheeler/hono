@@ -879,13 +879,14 @@ const updateSync = (context: Context, node: NodeObject): void => {
     build(context, node, undefined)
   } catch {
     return
+  } finally {
+    node[DOM_STASH][2]?.forEach(([c]) => {
+      c.values.pop()
+    })
   }
   if (node.a) {
     return
   }
-  node[DOM_STASH][2]?.forEach(([c]) => {
-    c.values.pop()
-  })
   if (context[0] !== 1 || !context[1]) {
     apply(node, node.c as Container, false)
   }

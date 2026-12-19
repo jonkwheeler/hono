@@ -148,6 +148,42 @@ function runner(
         expect(root.innerHTML).toBe('<p>1</p><p>3</p><p>1</p>')
       })
 
+      it('does not leak a provided value when an update is discarded', async () => {
+        const Context = createContext('default')
+        const promise = new Promise<string>(() => {})
+        let setCount: (count: number) => void = () => {}
+        let setSuspend: (suspend: boolean) => void = () => {}
+        const Counter = () => {
+          const [count, _setCount] = useState(0)
+          setCount = _setCount
+          return (
+            <b>
+              {count} {useContext(Context)}
+            </b>
+          )
+        }
+        const Content = ({ suspend }: { suspend: boolean }) => <p>{suspend ? use(promise) : 'a'}</p>
+        const Component = () => {
+          const [suspend, _setSuspend] = useState(false)
+          setSuspend = _setSuspend
+          return (
+            <Context.Provider value='provided'>
+              <Suspense fallback={<i>loading</i>}>
+                <Counter />
+                <Content suspend={suspend} />
+              </Suspense>
+            </Context.Provider>
+          )
+        }
+        render(<Component />, root)
+        setSuspend(true)
+        await new Promise((resolve) => setTimeout(resolve))
+        expect(root.innerHTML).toBe('<i>loading</i>')
+        setCount(1)
+        await new Promise((resolve) => setTimeout(resolve))
+        expect(useContext(Context)).toBe('default')
+      })
+
       it('inside Suspense', async () => {
         const promise = Promise.resolve(2)
         const AsyncComponent = () => {
