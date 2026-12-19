@@ -1,6 +1,7 @@
 /** @jsxImportSource ../ */
 import { JSDOM } from 'jsdom'
-import { ErrorBoundary as ErrorBoundaryDom, Suspense as SuspenseDom, render } from '.' // for dom
+import { ErrorBoundary as ErrorBoundaryDom, Suspense as SuspenseDom, memo, render } from '.' // for dom
+import type { Child } from '..'
 import { ErrorBoundary as ErrorBoundaryCommon, Suspense as SuspenseCommon } from '..' // for common
 // run tests by old style jsx default
 // hono/jsx/jsx-runtime and hono/jsx/dom/jsx-runtime are tested in their respective settings
@@ -142,6 +143,84 @@ function runner(
         await new Promise((resolve) => setTimeout(resolve))
         await new Promise((resolve) => setTimeout(resolve))
         expect(root.innerHTML).toBe(`<p>b ${id}</p>`)
+      })
+
+      it.each([
+        ['component', (c: () => Child) => c],
+        ['memo component', (c: () => Child) => memo(c)],
+      ])('updates a %s again after its sibling suspended', async (_, wrap) => {
+        const log: string[] = []
+        let resolve: (value: string) => void = () => {}
+        const promise = new Promise<string>((_resolve) => (resolve = _resolve))
+        let setCount: (count: number) => void = () => {}
+        let setSuspend: (suspend: boolean) => void = () => {}
+        const Counter = wrap(() => {
+          const [count, _setCount] = useState(0)
+          setCount = _setCount
+          useEffect(() => {
+            log.push('mount')
+            return () => {
+              log.push('unmount')
+            }
+          }, [])
+          return <b>{count}</b>
+        })
+        const Content = ({ suspend }: { suspend: boolean }) => <p>{suspend ? use(promise) : 'a'}</p>
+        const Component = () => {
+          const [suspend, _setSuspend] = useState(false)
+          setSuspend = _setSuspend
+          return (
+            <Suspense fallback={<i>loading</i>}>
+              <Counter />
+              <Content suspend={suspend} />
+            </Suspense>
+          )
+        }
+        render(<Component />, root)
+        await new Promise((resolve) => setTimeout(resolve))
+        setSuspend(true)
+        await new Promise((resolve) => setTimeout(resolve))
+        expect(root.innerHTML).toBe('<i>loading</i>')
+        resolve('b')
+        await new Promise((resolve) => setTimeout(resolve))
+        await new Promise((resolve) => setTimeout(resolve))
+        expect(root.innerHTML).toBe('<b>0</b><p>b</p>')
+        expect(log).toEqual(['mount', 'unmount', 'mount'])
+        setCount(1)
+        await new Promise((resolve) => setTimeout(resolve))
+        expect(root.innerHTML).toBe('<b>1</b><p>b</p>')
+      })
+
+      it('shows the content of a nested Suspense that resolves after the outer one', async () => {
+        const resolves: Record<string, (value: string) => void> = {}
+        const promises = ['inner', 'outer'].map(
+          (name) => new Promise<string>((resolve) => (resolves[name] = resolve))
+        )
+        let setSuspend: (suspend: boolean) => void = () => {}
+        const Content = ({ promise }: { promise?: Promise<string> }) => (
+          <p>{promise ? use(promise) : 'old'}</p>
+        )
+        const Component = () => {
+          const [suspend, _setSuspend] = useState(false)
+          setSuspend = _setSuspend
+          const [inner, outer] = suspend ? promises : []
+          return (
+            <Suspense fallback={<b>outer</b>}>
+              <Suspense fallback={<i>inner</i>}>
+                <Content promise={inner} />
+              </Suspense>
+              <Content promise={outer} />
+            </Suspense>
+          )
+        }
+        render(<Component />, root)
+        setSuspend(true)
+        await new Promise((resolve) => setTimeout(resolve))
+        resolves.outer('new outer')
+        await new Promise((resolve) => setTimeout(resolve))
+        resolves.inner('new inner')
+        await new Promise((resolve) => setTimeout(resolve))
+        expect(root.innerHTML).toBe('<p>new inner</p><p>new outer</p>')
       })
 
       it('with use() update', async () => {
